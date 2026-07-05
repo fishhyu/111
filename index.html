@@ -1,0 +1,2283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>红岩创世像素工坊</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            font-family: 'Courier New', monospace; 
+            background: #f8f3e6; 
+            overflow: hidden; 
+            touch-action: none; 
+            user-select: none; 
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        #gameContainer {
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #gameCanvas {
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+            border: 3px solid #8b7355;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer"><canvas id="gameCanvas"></canvas></div>
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const GAME_WIDTH = 800;
+        const GAME_HEIGHT = 600;
+        
+        let scale = 1;
+        let offsetX = 0, offsetY = 0;
+        
+        // ========== 图片加载系统 ==========
+        const images = {};
+        let imagesLoaded = 0;
+        let imagesReady = false;
+        
+        function loadImage(name, path) {
+            const img = new Image();
+            img.onload = () => {
+                imagesLoaded++;
+                console.log(`Loaded: ${name}`);
+                if (imagesLoaded >= 12) {
+                    imagesReady = true;
+                }
+            };
+            img.onerror = () => {
+                console.warn(`Failed to load: ${name}`);
+                imagesLoaded++;
+                if (imagesLoaded >= 12) {
+                    imagesReady = true;
+                }
+            };
+            img.src = path;
+            images[name] = img;
+        }
+        
+        // 加载所有游戏图片
+        loadImage('girl-hello', './assets/girl-hello.png');
+        loadImage('girl-stand', './assets/girl-stand.png');
+        loadImage('girl-jump', './assets/girl-jump.png');
+        loadImage('girl-form1', './assets/girl-形象1.png');
+        loadImage('girl-form2', './assets/girl-形象2.png');
+        loadImage('girl-form3', './assets/girl-形象3.png');
+        loadImage('girl-form4', './assets/girl-形象4.png');
+        loadImage('girl-form5', './assets/girl-形象5.png');
+        loadImage('npc1', './assets/npc1.png');
+        loadImage('npc2', './assets/npc2.png');
+        loadImage('npc3', './assets/npc3.png');
+        loadImage('tub', './assets/浴缸.jpg');
+        
+        function resizeCanvas() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            scale = Math.min(w / GAME_WIDTH, h / GAME_HEIGHT);
+            canvas.width = GAME_WIDTH;
+            canvas.height = GAME_HEIGHT;
+            canvas.style.width = GAME_WIDTH * scale + 'px';
+            canvas.style.height = GAME_HEIGHT * scale + 'px';
+            offsetX = (w - GAME_WIDTH * scale) / 2;
+            offsetY = (h - GAME_HEIGHT * scale) / 2;
+        }
+        
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+        
+        // ========== 颜色系统 ==========
+        const COLORS = {
+            bg: { light: '#f8f3e6', warm: '#ffe8d1', cool: '#e8f4f8', dark: '#2a2a2a' },
+            primary: '#e8b4b8',
+            primaryDark: '#c48b90',
+            accent: '#dda0dd',
+            success: '#90ee90',
+            successDark: '#228b22',
+            error: '#ff6b6b',
+            warning: '#ffa500',
+            info: '#87ceeb',
+            border: '#8b7355',
+            text: '#4a4a4a',
+            textLight: '#cccccc'
+        };
+        
+        const ACCESSORY_TYPES = ['none', 'bow', 'star'];
+        const PREVIEW_MODES = ['idle', 'jump', 'float'];
+        
+        // ========== 基础绘制函数 ==========
+        function drawPixelRect(ctx, x, y, w, h, color) {
+            ctx.fillStyle = color;
+            ctx.fillRect(Math.floor(x), Math.floor(y), w, h);
+        }
+        
+        function drawBorder(ctx, x, y, w, h, color, width = 4) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.strokeRect(Math.floor(x), Math.floor(y), w, h);
+        }
+
+        function drawAccessoryOverlay(ctx, x, y, scale, accessory = 'none') {
+            if (!accessory || accessory === 'none') return;
+            const w = 96 * scale;
+            const h = 96 * scale;
+            const leftX = x + w * 0.24;
+            const rightX = x + w * 0.62;
+            const accY = y + h * 0.16;
+
+            ctx.save();
+            ctx.globalAlpha = 0.92;
+
+            if (accessory === 'bow') {
+                const bowColor = '#ff7aa8';
+                drawPixelRect(ctx, leftX, accY + h * 0.02, w * 0.07, h * 0.05, bowColor);
+                drawPixelRect(ctx, leftX + w * 0.07, accY, w * 0.05, h * 0.09, bowColor);
+                drawPixelRect(ctx, leftX + w * 0.12, accY + h * 0.02, w * 0.07, h * 0.05, bowColor);
+            } else if (accessory === 'star') {
+                const starColor = '#ffd54a';
+                drawPixelRect(ctx, rightX + w * 0.03, accY, w * 0.04, h * 0.10, starColor);
+                drawPixelRect(ctx, rightX, accY + h * 0.03, w * 0.10, h * 0.04, starColor);
+            }
+
+            ctx.restore();
+        }
+
+        function drawImageInFrame(ctx, img, x, y, frameW, frameH) {
+            if (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+            const ratio = Math.min(frameW / img.naturalWidth, frameH / img.naturalHeight);
+            const drawW = img.naturalWidth * ratio;
+            const drawH = img.naturalHeight * ratio;
+            const drawX = x + (frameW - drawW) / 2;
+            const drawY = y + (frameH - drawH);
+            ctx.drawImage(img, drawX, drawY, drawW, drawH);
+            return { x: drawX, y: drawY, width: drawW, height: drawH };
+        }
+        
+        function drawButton(ctx, x, y, w, h, text, options = {}) {
+            const {
+                bgColor = COLORS.primary,
+                borderColor = COLORS.primaryDark,
+                textColor = COLORS.text,
+                fontSize = 16,
+                shadow = true
+            } = options;
+            
+            if (shadow) {
+                ctx.globalAlpha = 0.25;
+                drawPixelRect(ctx, x + 4, y + 4, w, h, '#000000');
+                ctx.globalAlpha = 1;
+            }
+            
+            drawPixelRect(ctx, x, y, w, h, bgColor);
+            drawBorder(ctx, x, y, w, h, borderColor, 4);
+            
+            ctx.fillStyle = textColor;
+            ctx.font = `bold ${fontSize}px monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, x + w / 2, y + h / 2);
+        }
+        
+        function drawPanel(ctx, x, y, w, h, options = {}) {
+            const {
+                bgColor = '#ffffff',
+                borderColor = COLORS.border,
+                title = '',
+                titleBgColor = COLORS.primary,
+                shadow = true
+            } = options;
+            
+            if (shadow) {
+                ctx.globalAlpha = 0.2;
+                drawPixelRect(ctx, x + 6, y + 6, w, h, '#000000');
+                ctx.globalAlpha = 1;
+            }
+            
+            drawPixelRect(ctx, x, y, w, h, bgColor);
+            drawBorder(ctx, x, y, w, h, borderColor, 5);
+            
+            if (title) {
+                const titleHeight = 45;
+                drawPixelRect(ctx, x, y, w, titleHeight, titleBgColor);
+                drawBorder(ctx, x, y, w, titleHeight, borderColor, 3);
+                
+                ctx.fillStyle = COLORS.text;
+                ctx.font = 'bold 20px monospace';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(title, x + w / 2, y + titleHeight / 2);
+            }
+        }
+        
+        // ========== 像素角色绘制 - 带图片支持 ==========
+        function drawPixelGirl(ctx, x, y, scale = 1, options = {}) {
+            let img = null;
+            const accessory = options.accessory || 'none';
+            const frameW = 96 * scale;
+            const frameH = 120 * scale;
+            
+            if (options.form === 1) img = images['girl-form1'];
+            else if (options.form === 2) img = images['girl-form2'];
+            else if (options.form === 3) img = images['girl-form3'];
+            else if (options.form === 4) img = images['girl-form4'];
+            else if (options.form === 5) img = images['girl-form5'];
+            else if (options.isJumping) img = images['girl-jump'];
+            else img = images['girl-stand'] || images['girl-hello'] || images['girl-form1'];
+            
+            if (img && img.complete && img.naturalWidth > 0) {
+                const bounds = drawImageInFrame(ctx, img, x, y, frameW, frameH);
+                if (bounds) {
+                    const overlayScale = bounds.width / 96;
+                    drawAccessoryOverlay(ctx, bounds.x, bounds.y, overlayScale, accessory);
+                }
+                return;
+            }
+            
+            const s = scale;
+            const hairColor = '#ffb6c1';
+            const skinColor = '#ffe4c4';
+            
+            ctx.save();
+            ctx.translate(x, y);
+            
+            drawPixelRect(ctx, 8*s, 0, 24*s, 8*s, hairColor);
+            drawPixelRect(ctx, 4*s, 8*s, 32*s, 8*s, hairColor);
+            drawPixelRect(ctx, 0, 16*s, 40*s, 24*s, hairColor);
+            drawPixelRect(ctx, 4*s, 40*s, 8*s, 8*s, hairColor);
+            drawPixelRect(ctx, 28*s, 40*s, 8*s, 8*s, hairColor);
+            
+            if (accessory === 'bow') {
+                drawPixelRect(ctx, 2*s, 14*s, 6*s, 4*s, '#ff7aa8');
+                drawPixelRect(ctx, 7*s, 12*s, 4*s, 8*s, '#ff7aa8');
+                drawPixelRect(ctx, 10*s, 14*s, 6*s, 4*s, '#ff7aa8');
+            } else if (accessory === 'star') {
+                drawPixelRect(ctx, 30*s, 12*s, 4*s, 8*s, '#ffd54a');
+                drawPixelRect(ctx, 28*s, 14*s, 8*s, 4*s, '#ffd54a');
+            }
+            
+            drawPixelRect(ctx, 8*s, 24*s, 24*s, 20*s, skinColor);
+            drawPixelRect(ctx, 12*s, 28*s, 6*s, 6*s, '#4a4a4a');
+            drawPixelRect(ctx, 22*s, 28*s, 6*s, 6*s, '#4a4a4a');
+            
+            drawPixelRect(ctx, 8*s, 44*s, 24*s, 24*s, '#ffffff');
+            drawPixelRect(ctx, 8*s, 44*s, 24*s, 4*s, '#ff69b4');
+            drawPixelRect(ctx, 8*s, 44*s, 4*s, 24*s, '#ff69b4');
+            drawPixelRect(ctx, 28*s, 44*s, 4*s, 24*s, '#ff69b4');
+            
+            drawPixelRect(ctx, 16*s, 48*s, 8*s, 16*s, '#ff1493');
+            drawPixelRect(ctx, 18*s, 46*s, 4*s, 4*s, '#ff1493');
+            
+            drawPixelRect(ctx, 8*s, 68*s, 24*s, 20*s, '#ff69b4');
+            drawPixelRect(ctx, 0, 48*s, 8*s, 4*s, skinColor);
+            drawPixelRect(ctx, 0, 52*s, 4*s, 16*s, skinColor);
+            drawPixelRect(ctx, 32*s, 48*s, 8*s, 4*s, skinColor);
+            drawPixelRect(ctx, 36*s, 52*s, 4*s, 16*s, skinColor);
+            drawPixelRect(ctx, 12*s, 88*s, 6*s, 12*s, skinColor);
+            drawPixelRect(ctx, 22*s, 88*s, 6*s, 12*s, skinColor);
+            
+            ctx.restore();
+        }
+        
+        function drawNPC(ctx, x, y, npcIndex, scale = 1) {
+            const npcImages = [images['npc1'], images['npc2'], images['npc3']];
+            const img = npcImages[npcIndex % npcImages.length];
+            if (img && img.complete && img.naturalWidth > 0) {
+                drawImageInFrame(ctx, img, x, y, 96 * scale, 120 * scale);
+                return;
+            }
+            
+            const s = scale;
+            const colors = ['#ff6b6b', '#4ecdc4', '#45b7d1', '#96ceb4'];
+            const c = colors[npcIndex % colors.length];
+            ctx.save();
+            ctx.translate(x, y);
+            
+            drawPixelRect(ctx, 10*s, 0, 20*s, 10*s, c);
+            drawPixelRect(ctx, 5*s, 10*s, 30*s, 15*s, c);
+            drawPixelRect(ctx, 10*s, 25*s, 20*s, 15*s, '#ffe4c4');
+            drawPixelRect(ctx, 15*s, 28*s, 4*s, 4*s, '#4a4a4a');
+            drawPixelRect(ctx, 22*s, 28*s, 4*s, 4*s, '#4a4a4a');
+            drawPixelRect(ctx, 10*s, 40*s, 20*s, 30*s, c);
+            drawPixelRect(ctx, 10*s, 70*s, 8*s, 15*s, '#ffe4c4');
+            drawPixelRect(ctx, 22*s, 70*s, 8*s, 15*s, '#ffe4c4');
+            
+            ctx.restore();
+        }
+        
+        function drawTubCharacter(ctx, x, y, happy = true) {
+            const img = images['tub'];
+            if (img && img.complete && img.naturalWidth > 0) {
+                drawImageInFrame(ctx, img, x, y, 120, 100);
+                return;
+            }
+            
+            drawPixelRect(ctx, x, y, 120, 80, '#87ceeb');
+            drawPixelRect(ctx, x + 5, y + 5, 110, 70, '#b0e0e6');
+            drawPixelRect(ctx, x + 10, y + 20, 100, 40, '#4169e1');
+            const faceColor = happy ? '#ffe4c4' : '#ffb6c1';
+            drawPixelRect(ctx, x + 45, y + 25, 30, 25, faceColor);
+            const eyeY = happy ? y + 30 : y + 32;
+            drawPixelRect(ctx, x + 50, eyeY, 6, 6, '#4a4a4a');
+            drawPixelRect(ctx, x + 64, eyeY, 6, 6, '#4a4a4a');
+            if (happy) {
+                drawPixelRect(ctx, x + 55, y + 40, 10, 4, '#4a4a4a');
+            } else {
+                drawPixelRect(ctx, x + 55, y + 42, 10, 2, '#4a4a4a');
+            }
+        }
+        
+        // ========== 粒子系统 ==========
+        class Particle {
+            constructor(x, y, color, life = 60) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 4;
+                this.vy = (Math.random() - 0.5) * 4 - 2;
+                this.color = color;
+                this.life = life;
+                this.maxLife = life;
+                this.size = Math.random() * 4 + 2;
+                this.rotation = Math.random() * Math.PI * 2;
+                this.rotSpeed = (Math.random() - 0.5) * 0.2;
+            }
+            
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.1;
+                this.life--;
+                this.rotation += this.rotSpeed;
+                return this.life > 0;
+            }
+            
+            draw(ctx) {
+                const alpha = this.life / this.maxLife;
+                ctx.save();
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = this.color;
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                ctx.fillRect(-this.size / 2, -this.size / 2, this.size, this.size);
+                ctx.restore();
+            }
+        }
+        
+        let particles = [];
+        
+        function createParticles(x, y, color, count = 10) {
+            for (let i = 0; i < count; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+        
+        // ========== 音效系统 ==========
+        let audioCtx = null;
+        function playSound(type) {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            switch(type) {
+                case 'click':
+                    oscillator.frequency.value = 800;
+                    oscillator.type = 'square';
+                    gainNode.gain.value = 0.1;
+                    oscillator.start();
+                    oscillator.stop(audioCtx.currentTime + 0.05);
+                    break;
+                case 'success':
+                    oscillator.frequency.value = 523;
+                    oscillator.type = 'sine';
+                    gainNode.gain.value = 0.15;
+                    oscillator.start();
+                    setTimeout(() => oscillator.frequency.value = 659, 100);
+                    setTimeout(() => oscillator.frequency.value = 784, 200);
+                    oscillator.stop(audioCtx.currentTime + 0.3);
+                    break;
+                case 'error':
+                    oscillator.frequency.value = 220;
+                    oscillator.type = 'sawtooth';
+                    gainNode.gain.value = 0.12;
+                    oscillator.start();
+                    setTimeout(() => oscillator.frequency.value = 180, 90);
+                    oscillator.stop(audioCtx.currentTime + 0.18);
+                    break;
+            }
+        }
+        
+        // ========== 游戏状态 ==========
+        let gameState = 'title';
+        let currentLevel = 0;
+        let completedLevels = [];
+        let playerPreferences = {
+            likesTalking: 0,
+            likesDesign: 0,
+            likesCoding: 0,
+            likesPuzzles: 0,
+            likesMobile: 0,
+            likesSecurity: 0,
+            likesAI: 0,
+            plan: 0,
+            design: 0,
+            front: 0,
+            data: 0,
+            mobile: 0,
+            safe: 0,
+            ai: 0
+        };
+        let titleAlpha = 0;
+        let titleBounce = 0;
+        
+        // ========== 标题界面 ==========
+        function initTitle() {
+            titleAlpha = 0;
+            titleBounce = 0;
+            gameState = 'title';
+        }
+        
+        function drawTitle() {
+            ctx.fillStyle = COLORS.bg.light;
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+            
+            ctx.globalAlpha = 0.08;
+            for (let i = 0; i < 20; i++) {
+                for (let j = 0; j < 15; j++) {
+                    drawPixelRect(ctx, i * 40, j * 40, 4, 4, COLORS.primary);
+                }
+            }
+            ctx.globalAlpha = 1;
+            
+            if (titleAlpha < 1) titleAlpha += 0.02;
+            titleBounce = Math.sin(Date.now() / 300) * 5;
+            
+            ctx.globalAlpha = titleAlpha;
+            
+            drawPanel(ctx, 40, 30, 720, 110, {
+                bgColor: '#fce4ec',
+                borderColor: COLORS.border,
+                title: '红岩创世像素工坊',
+                titleBgColor: COLORS.primary,
+                shadow: true
+            });
+            
+            ctx.globalAlpha = titleAlpha;
+            ctx.fillStyle = COLORS.text;
+            ctx.font = 'bold 40px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('红岩创世像素工坊', GAME_WIDTH / 2, 95 + titleBounce);
+            
+            ctx.font = '16px monospace';
+            ctx.fillStyle = COLORS.primaryDark;
+            ctx.fillText('像素美术招新测评 v2.0', GAME_WIDTH / 2, 125);
+            
+            drawPixelRect(ctx, 100, 160, 600, 110, '#ffffff');
+            drawBorder(ctx, 100, 160, 600, 110, COLORS.border, 3);
+            
+            ctx.fillStyle = COLORS.text;
+            ctx.font = '16px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('欢迎来到红岩创世！', GAME_WIDTH / 2, 190);
+            ctx.font = '14px monospace';
+            ctx.fillText('完成各部门的挑战，找到属于你的岗位吧', GAME_WIDTH / 2, 220);
+            ctx.fillText('使用鼠标或触屏进行交互', GAME_WIDTH / 2, 245);
+            
+            drawPixelGirl(ctx, 360, 270, 2);
+            
+            drawButton(ctx, 300, 480, 200, 60, '开始冒险', {
+                bgColor: COLORS.primary,
+                borderColor: COLORS.primaryDark,
+                fontSize: 18,
+                shadow: true
+            });
+            
+            const depts = [
+                { name: '产品部', icon: '📋', color: '#ffb6c1' },
+                { name: '设计部', icon: '🎨', color: '#dda0dd' },
+                { name: '前端部', icon: '⚡', color: '#87ceeb' },
+                { name: '后端部', icon: '🔧', color: '#90ee90' }
+            ];
+            
+            ctx.globalAlpha = titleAlpha * 0.7;
+            depts.forEach((dept, i) => {
+                const x = 100 + i * 160;
+                const y = 560;
+                drawDeptCard(ctx, x, y, dept.name, dept.icon, dept.color);
+            });
+            ctx.globalAlpha = 1;
+        }
+        
+        function drawDeptCard(ctx, x, y, name, icon, color) {
+            const w = 160, h = 100;
+            ctx.globalAlpha = 0.2;
+            drawPixelRect(ctx, x + 4, y + 4, w, h, '#000000');
+            ctx.globalAlpha = 1;
+            
+            drawPixelRect(ctx, x, y, w, h, color);
+            drawBorder(ctx, x, y, w, h, COLORS.border, 4);
+            
+            ctx.fillStyle = COLORS.text;
+            ctx.font = 'bold 24px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(icon, x + w / 2, y + 40);
+            
+            ctx.font = 'bold 12px monospace';
+            ctx.fillText(name, x + w / 2, y + 75);
+        }
+        
+        // ========== 过渡界面 ==========
+        const levels = [
+            { name: '产品策划与运营部', color: '#ffb6c1' },
+            { name: '视觉设计部', color: '#dda0dd' },
+            { name: '前端优化部', color: '#87ceeb' },
+            { name: '后端修复部', color: '#90ee90' },
+            { name: '移动开发部', color: '#f0e68c' },
+            { name: '运维安全部', color: '#b0c4de' },
+            { name: '人工智能部', color: '#dda0dd' }
+        ];
+        
+        let transitionScreen = { active: false, level: 0, alpha: 0 };
+        
+        function initTransition(levelIndex) {
+            transitionScreen = { active: true, level: levelIndex, alpha: 0 };
+            gameState = 'transition';
+        }
+        
+        function drawTransition() {
+            ctx.fillStyle = COLORS.bg.light;
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+            
+            if (transitionScreen.alpha < 1) transitionScreen.alpha += 0.03;
+            ctx.globalAlpha = transitionScreen.alpha;
+            
+            const level = levels[transitionScreen.level];
+            
+            drawPanel(ctx, 100, 80, 600, 120, {
+                bgColor: level.color,
+                borderColor: COLORS.border,
+                title: '第' + (transitionScreen.level + 1) + '关',
+                titleBgColor: level.color,
+                shadow: true
+            });
+            
+            ctx.fillStyle = COLORS.text;
+            ctx.font = 'bold 24px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(level.name, GAME_WIDTH / 2, 180);
+            
+            drawPixelGirl(ctx, 360, 220, 2);
+            
+            drawButton(ctx, 300, 480, 200, 60, '开始挑战', {
+                bgColor: COLORS.primary,
+                borderColor: COLORS.primaryDark,
+                fontSize: 18,
+                shadow: true
+            });
+            
+            ctx.globalAlpha = 1;
+        }
+        
+        // ========== 产品策划与运营部 ==========
+        let planGame = {
+            step: 0,
+            dialogIndex: 0,
+            selectedOption: -1,
+            showGuide: true,
+            guideTimer: 180,
+            message: null,
+            messageTimer: 0
+        };
+        
+        const planDialogs = [
+            { speaker: 0, text: '大家好！我们来讨论一下这个像素小游戏怎么优化吧！', name: '策划A', position: 'left' },
+            { speaker: 1, text: '是啊，最近收到好多用户反馈呢！', name: '策划B', position: 'right' },
+            { speaker: 2, text: '有人说想要更统一的画面，有人想要更好的操作。', name: '运营同学', position: 'left' },
+            { speaker: 0, text: '我们来列一下用户最需要的功能吧！', name: '策划A', position: 'left' }
+        ];
+        
+        const planOptions = [
+            { text: '统一复古像素画风，匹配整套美术风格', priority: 1 },
+            { text: '优化手机端操作体验，适配触屏', priority: 2 },
+            { text: '增加更多游戏关卡和剧情内容', priority: 3 },
+            { text: '添加音效和背景音乐', priority: 4 }
+        ];
+        
+        function initPlanGame() {
+            planGame = {
+                step: 0,
+                dialogIndex: 0,
+                selectedOption: -1,
+                showGuide: true,
+                guideTimer: 180,
+                message: null,
+                messageTimer: 0
+            };
+            gameState = 'plan';
+        }
+        
+        function drawPlanGame() {
+            ctx.fillStyle = '#e8dcc8';
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+            
+            drawPixelRect(ctx, 50, 30, 700, 60, '#8b7355');
+            drawPixelRect(ctx, 50, 480, 700, 100, '#8b6914');
+            drawPixelRect(ctx, 300, 350, 200, 30, '#5d4037');
+            
+            const npcPositions = [
+                { x: 100, y: 180, name: '策划A' },
+                { x: 660, y: 180, name: '策划B' },
+                { x: 100, y: 350, name: '运营同学' }
+            ];
+            
+            npcPositions.forEach((npc, i) => {
+                drawNPC(ctx, npc.x, npc.y, i, 1);
+                ctx.fillStyle = '#4a4a4a';
+                ctx.font = '14px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(npc.name, npc.x + 40, npc.y - 10);
+            });
+            
+            if (planGame.step === 0 && planGame.dialogIndex < planDialogs.length) {
+                const dialog = planDialogs[planGame.dialogIndex];
+                const bubbleX = dialog.position === 'left' ? 150 : 250;
+                
+                drawPixelRect(ctx, bubbleX, 100, 400, 100, '#ffffff');
+                drawBorder(ctx, bubbleX, 100, 400, 100, COLORS.border, 4);
+                
+                ctx.fillStyle = COLORS.text;
+                ctx.font = 'bold 14px monospace';
+                ctx.textAlign = 'left';
+                ctx.fillText(dialog.name, bubbleX + 20, 130);
+                ctx.font = '16px monospace';
+                ctx.fillText(dialog.text, bubbleX + 20, 160);
+                
+                drawButton(ctx, 600, 220, 150, 45, '继续', {
+                    bgColor: COLORS.primary,
+                    borderColor: COLORS.primaryDark,
+                    fontSize: 16
+                });
+            } else if (planGame.step === 1) {
+                drawPixelRect(ctx, 100, 80, 600, 70, '#ffffff');
+                drawBorder(ctx, 100, 80, 600, 70, COLORS.border, 4);
+                
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '20px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('请选择你觉得最应该优先实现的需求：', GAME_WIDTH / 2, 120);
+                
+                planOptions.forEach((opt, i) => {
+                    const y = 180 + i * 60;
+                    const isSelected = planGame.selectedOption === i;
+                    drawPixelRect(ctx, 100, y, 600, 55, isSelected ? '#f0c0c4' : '#ffffff');
+                    drawBorder(ctx, 100, y, 600, 55, isSelected ? COLORS.primary : '#ccc', 4);
+                    
+                    ctx.fillStyle = COLORS.text;
+                    ctx.font = '16px monospace';
+                    ctx.textAlign = 'left';
+                    ctx.fillText((i + 1) + '. ' + opt.text, 120, y + 32);
+                });
+                
+                drawButton(ctx, 300, 480, 200, 50, '确认选择', {
+                    bgColor: COLORS.success,
+                    borderColor: COLORS.successDark,
+                    fontSize: 16
+                });
+            }
+            
+            if (planGame.message) {
+                drawPixelRect(ctx, 150, 420, 500, 50, '#fffacd');
+                drawBorder(ctx, 150, 420, 500, 50, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(planGame.message, 400, 448);
+            }
+            
+            if (planGame.showGuide && planGame.guideTimer > 0) {
+                planGame.guideTimer--;
+                ctx.globalAlpha = Math.min(1, planGame.guideTimer / 60);
+                drawPixelRect(ctx, 150, 180, 500, 200, 'rgba(255,255,255,0.95)');
+                drawBorder(ctx, 150, 180, 500, 200, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '20px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('欢迎来到产品策划与运营部！', 400, 230);
+                ctx.font = '16px monospace';
+                ctx.fillText('阅读NPC对话，选择最优先的用户需求', 400, 265);
+                ctx.fillText('点击继续来推进剧情', 400, 295);
+                ctx.globalAlpha = 1;
+            }
+            
+            particles = particles.filter(p => p.update());
+            particles.forEach(p => p.draw(ctx));
+        }
+        
+        // ========== 视觉设计部 ==========
+        let designGame = {
+            accessory: 'none',
+            currentForm: 1,
+            previewMode: 'idle',
+            selectedTab: 0,
+            showGuide: true,
+            guideTimer: 180
+        };
+        
+        function initDesignGame() {
+            designGame = {
+                accessory: 'none',
+                currentForm: 1,
+                previewMode: 'idle',
+                selectedTab: 0,
+                showGuide: true,
+                guideTimer: 180
+            };
+            gameState = 'design';
+        }
+        
+        function drawDesignGame() {
+            ctx.fillStyle = '#f5f0e8';
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+            
+            drawPanel(ctx, 30, 30, 360, 540, {
+                bgColor: '#ffffff',
+                borderColor: COLORS.border,
+                title: '角色预览',
+                titleBgColor: COLORS.primary,
+                shadow: true
+            });
+
+            const previewFloat = designGame.previewMode === 'float' ? Math.sin(Date.now() / 260) * 8 : 0;
+            const previewJump = designGame.previewMode === 'jump';
+            drawPixelGirl(ctx, 140, 100 + previewFloat, 2.2, {
+                form: designGame.currentForm,
+                isJumping: previewJump,
+                accessory: designGame.accessory
+            });
+            
+            drawPixelRect(ctx, 50, 460, 320, 80, '#fffacd');
+            drawBorder(ctx, 50, 460, 320, 80, COLORS.border, 3);
+            ctx.fillStyle = COLORS.text;
+            ctx.font = '14px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('当前：形象' + designGame.currentForm, 210, 485);
+            ctx.fillText('发饰：' + (designGame.accessory === 'none' ? '无' : designGame.accessory === 'bow' ? '蝴蝶结' : '星星'), 210, 515);
+            ctx.fillText('预览：' + (designGame.previewMode === 'idle' ? '站立' : designGame.previewMode === 'jump' ? '跳跃' : '漂浮'), 210, 540);
+            
+            drawPanel(ctx, 420, 30, 350, 540, {
+                bgColor: '#ffffff',
+                borderColor: COLORS.border,
+                title: '设计面板',
+                titleBgColor: COLORS.accent,
+                shadow: true
+            });
+            
+            const tabs = ['形象', '发饰', '预览'];
+            tabs.forEach((tab, i) => {
+                const x = 430 + i * 105;
+                const active = designGame.selectedTab === i;
+                drawPixelRect(ctx, x, 90, 100, 40, active ? COLORS.primary : '#e0e0e0');
+                drawBorder(ctx, x, 90, 100, 40, active ? COLORS.primaryDark : '#aaa', 3);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '14px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(tab, x + 50, 112);
+            });
+            
+            if (designGame.selectedTab === 0) {
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.textAlign = 'left';
+                ctx.fillText('选择角色形象', 440, 160);
+                
+                for (let i = 1; i <= 5; i++) {
+                    const x = 430 + ((i - 1) % 3) * 110;
+                    const y = 180 + Math.floor((i - 1) / 3) * 130;
+                    const selected = designGame.currentForm === i;
+                    
+                    drawPixelRect(ctx, x, y, 100, 115, selected ? COLORS.accent : '#f0f0f0');
+                    drawBorder(ctx, x, y, 100, 115, selected ? '#9400d3' : '#ccc', 3);
+                    
+                    const formImgKey = 'girl-form' + i;
+                    if (images[formImgKey] && images[formImgKey].complete && images[formImgKey].naturalWidth > 0) {
+                        drawImageInFrame(ctx, images[formImgKey], x + 10, y + 8, 80, 88);
+                    } else {
+                        drawPixelGirl(ctx, x + 30, y + 10, 0.6, { form: i });
+                    }
+                    
+                    ctx.fillStyle = COLORS.text;
+                    ctx.font = '12px monospace';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('形象' + i, x + 50, y + 105);
+                }
+            } else if (designGame.selectedTab === 1) {
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.textAlign = 'left';
+                ctx.fillText('切换发饰', 440, 160);
+
+                ACCESSORY_TYPES.forEach((type, i) => {
+                    const x = 440 + i * 95;
+                    const selected = designGame.accessory === type;
+                    drawPixelRect(ctx, x, 180, 80, 50, selected ? COLORS.primary : '#f0f0f0');
+                    drawBorder(ctx, x, 180, 80, 50, selected ? COLORS.primaryDark : '#ccc', 4);
+                    ctx.fillStyle = COLORS.text;
+                    ctx.textAlign = 'center';
+                    ctx.font = '14px monospace';
+                    ctx.fillText(type === 'none' ? '无发饰' : type === 'bow' ? '蝴蝶结' : '星星', x + 40, 210);
+                });
+
+                ctx.textAlign = 'left';
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.fillText('快捷切换形象', 440, 290);
+                for (let i = 1; i <= 5; i++) {
+                    const x = 440 + ((i - 1) % 3) * 95;
+                    const y = 310 + Math.floor((i - 1) / 3) * 60;
+                    const selected = designGame.currentForm === i;
+                    drawPixelRect(ctx, x, y, 80, 45, selected ? COLORS.accent : '#f0f0f0');
+                    drawBorder(ctx, x, y, 80, 45, selected ? '#9400d3' : '#ccc', 4);
+                    ctx.fillStyle = COLORS.text;
+                    ctx.textAlign = 'center';
+                    ctx.font = '14px monospace';
+                    ctx.fillText('形象' + i, x + 40, y + 24);
+                }
+            } else if (designGame.selectedTab === 2) {
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.textAlign = 'left';
+                ctx.fillText('预览动作', 440, 160);
+
+                PREVIEW_MODES.forEach((mode, i) => {
+                    const x = 440 + i * 95;
+                    const selected = designGame.previewMode === mode;
+                    drawPixelRect(ctx, x, 180, 80, 50, selected ? COLORS.success : '#f0f0f0');
+                    drawBorder(ctx, x, 180, 80, 50, selected ? COLORS.successDark : '#ccc', 4);
+                    ctx.fillStyle = COLORS.text;
+                    ctx.textAlign = 'center';
+                    ctx.font = '14px monospace';
+                    ctx.fillText(mode === 'idle' ? '站立' : mode === 'jump' ? '跳跃' : '漂浮', x + 40, 210);
+                });
+
+                ctx.textAlign = 'left';
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.fillText('预览说明', 440, 290);
+                ctx.font = '14px monospace';
+                ctx.fillText('站立：看默认形态', 440, 320);
+                ctx.fillText('跳跃：检查动作显示', 440, 350);
+                ctx.fillText('漂浮：检查循环动画', 440, 380);
+            }
+            
+            drawButton(ctx, 440, 450, 130, 45, '重置设计', {
+                bgColor: '#e0e0e0',
+                borderColor: '#aaa',
+                fontSize: 14
+            });
+            
+            drawButton(ctx, 590, 450, 160, 45, '完成设计', {
+                bgColor: COLORS.success,
+                borderColor: COLORS.successDark,
+                fontSize: 14
+            });
+            
+            if (designGame.showGuide && designGame.guideTimer > 0) {
+                designGame.guideTimer--;
+                ctx.globalAlpha = Math.min(1, designGame.guideTimer / 60);
+                drawPixelRect(ctx, 150, 180, 500, 200, 'rgba(255,255,255,0.95)');
+                drawBorder(ctx, 150, 180, 500, 200, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '20px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('欢迎来到视觉设计部！', 400, 230);
+                ctx.font = '16px monospace';
+                ctx.fillText('这里现在只保留形象、发饰和预览切换', 400, 265);
+                ctx.fillText('裙子和领带换色已经移除', 400, 295);
+                ctx.globalAlpha = 1;
+            }
+            
+            particles = particles.filter(p => p.update());
+            particles.forEach(p => p.draw(ctx));
+        }
+
+        // ========== 前端优化部 ==========
+        let frontPuzzle = {
+            pieces: [],
+            slots: [],
+            dragging: null,
+            dragOffset: { x: 0, y: 0 },
+            showGuide: true,
+            guideTimer: 180
+        };
+
+        const puzzlePieces = [
+            { id: 0, text: '渲染画面', desc: '让游戏显示出来', color: '#87ceeb' },
+            { id: 1, text: '处理点击', desc: '让操作有反应', color: '#90ee90' },
+            { id: 2, text: '动画优化', desc: '让画面不卡顿', color: '#dda0dd' },
+            { id: 3, text: '粒子特效', desc: '让效果更好看', color: '#f0e68c' }
+        ];
+
+        const puzzleSlots = [
+            { id: 0, label: '首先', filled: null },
+            { id: 1, label: '然后', filled: null },
+            { id: 2, label: '接着', filled: null },
+            { id: 3, label: '最后', filled: null }
+        ];
+
+        function initFrontPuzzle() {
+            frontPuzzle = {
+                pieces: puzzlePieces.map((p, i) => ({
+                    ...p,
+                    x: 100 + (i % 2) * 220,
+                    y: 350 + Math.floor(i / 2) * 100,
+                    placed: false
+                })),
+                slots: puzzleSlots.map(s => ({ ...s, filled: null })),
+                dragging: null,
+                dragOffset: { x: 0, y: 0 },
+                showGuide: true,
+                guideTimer: 180
+            };
+            gameState = 'front';
+        }
+
+        function updateFrontPuzzle() {
+            if (frontPuzzle.showGuide) {
+                frontPuzzle.guideTimer--;
+                if (frontPuzzle.guideTimer <= 0) frontPuzzle.showGuide = false;
+            }
+        }
+
+        function drawFrontPuzzle() {
+            updateFrontPuzzle();
+            ctx.fillStyle = '#e6f3f8';
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            ctx.fillStyle = COLORS.text;
+            ctx.font = '24px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('前端优化部：修复顺序拼图', GAME_WIDTH / 2, 40);
+
+            drawPixelRect(ctx, 80, 70, 640, 240, '#ffffff');
+            drawBorder(ctx, 80, 70, 640, 240, COLORS.border, 4);
+
+            frontPuzzle.slots.forEach((slot, i) => {
+                const slotX = 100 + i * 150;
+                const slotY = 100;
+                drawPixelRect(ctx, slotX, slotY, 130, 80, slot.filled !== null ? '#90ee90' : '#f0f0f0');
+                drawBorder(ctx, slotX, slotY, 130, 80, slot.filled !== null ? COLORS.successDark : '#ccc', 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '14px monospace';
+                ctx.fillText(slot.label, slotX + 65, slotY + 25);
+                if (slot.filled !== null) {
+                    const piece = frontPuzzle.pieces.find(p => p.id === slot.filled);
+                    if (piece) {
+                        ctx.font = '12px monospace';
+                        ctx.fillText(piece.text, slotX + 65, slotY + 55);
+                    }
+                }
+            });
+
+            ctx.fillStyle = COLORS.text;
+            ctx.font = '20px monospace';
+            ctx.fillText('把下面几个块拖到上面', GAME_WIDTH / 2, 330);
+
+            frontPuzzle.pieces.forEach((piece, i) => {
+                if (!piece.placed && frontPuzzle.dragging !== i) {
+                    drawPixelRect(ctx, piece.x, piece.y, 180, 70, piece.color);
+                    drawBorder(ctx, piece.x, piece.y, 180, 70, COLORS.text, 4);
+                    ctx.fillStyle = COLORS.text;
+                    ctx.font = 'bold 14px monospace';
+                    ctx.fillText(piece.text, piece.x + 90, piece.y + 28);
+                    ctx.font = '11px monospace';
+                    ctx.fillText(piece.desc, piece.x + 90, piece.y + 50);
+                }
+            });
+
+            if (frontPuzzle.dragging !== null) {
+                const piece = frontPuzzle.pieces[frontPuzzle.dragging];
+                const x = frontPuzzle.dragOffset.x - 90;
+                const y = frontPuzzle.dragOffset.y - 35;
+                drawPixelRect(ctx, x, y, 180, 70, piece.color);
+                drawBorder(ctx, x, y, 180, 70, COLORS.text, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = 'bold 14px monospace';
+                ctx.fillText(piece.text, x + 90, y + 28);
+                ctx.font = '11px monospace';
+                ctx.fillText(piece.desc, x + 90, y + 50);
+            }
+
+            drawButton(ctx, 50, 555, 150, 40, '重置', {
+                bgColor: '#ddd',
+                borderColor: '#aaa',
+                fontSize: 16,
+                shadow: false
+            });
+
+            const allFilled = frontPuzzle.slots.every(s => s.filled !== null);
+            if (allFilled) {
+                drawButton(ctx, 600, 555, 150, 40, '下一关', {
+                    bgColor: COLORS.success,
+                    borderColor: COLORS.successDark,
+                    fontSize: 16,
+                    shadow: false
+                });
+            }
+
+            if (frontPuzzle.showGuide) {
+                ctx.globalAlpha = Math.min(1, frontPuzzle.guideTimer / 60);
+                drawPixelRect(ctx, 150, 180, 500, 200, 'rgba(255,255,255,0.95)');
+                drawBorder(ctx, 150, 180, 500, 200, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '20px monospace';
+                ctx.fillText('欢迎来到前端优化部！', 400, 230);
+                ctx.font = '16px monospace';
+                ctx.fillText('把顺序拼对，页面才能顺畅跑起来', 400, 265);
+                ctx.fillText('拖动方块就行', 400, 295);
+                ctx.globalAlpha = 1;
+            }
+
+            particles = particles.filter(p => p.update());
+            particles.forEach(p => p.draw(ctx));
+        }
+
+        // ========== 后端修复部 ==========
+        let dataPipeGame = {
+            gridWidth: 20,
+            gridHeight: 22,
+            cellSize: 24,
+            grid: [],
+            water: [],
+            gameWon: false,
+            gameLost: false,
+            showGuide: true,
+            guideTimer: 180,
+            poolVisited: false,
+            pipeVisited: false,
+            waterInTub: 0,
+            sewageTouched: false,
+            message: null,
+            messageTimer: 0,
+            waterUpdateTimer: 0
+        };
+
+        const TILE = { AIR: 0, DIRT: 1, WATER_SOURCE: 2, POOL: 3, PIPE: 4, TUB: 5, SEWAGE: 6 };
+
+        function initDataPipe() {
+            dataPipeGame = {
+                gridWidth: 20,
+                gridHeight: 22,
+                cellSize: 24,
+                grid: [],
+                water: [],
+                gameWon: false,
+                gameLost: false,
+                showGuide: true,
+                guideTimer: 180,
+                poolVisited: false,
+                pipeVisited: false,
+                waterInTub: 0,
+                sewageTouched: false,
+                message: null,
+                messageTimer: 0,
+                waterUpdateTimer: 0
+            };
+
+            for (let y = 0; y < dataPipeGame.gridHeight; y++) {
+                dataPipeGame.grid[y] = [];
+                dataPipeGame.water[y] = [];
+                for (let x = 0; x < dataPipeGame.gridWidth; x++) {
+                    dataPipeGame.grid[y][x] = TILE.DIRT;
+                    dataPipeGame.water[y][x] = false;
+                }
+            }
+
+            for (let x = 0; x < dataPipeGame.gridWidth; x++) {
+                dataPipeGame.grid[0][x] = TILE.AIR;
+            }
+            dataPipeGame.grid[1][0] = TILE.WATER_SOURCE;
+
+            for (let x = 5; x <= 12; x++) {
+                for (let y = 5; y <= 6; y++) {
+                    dataPipeGame.grid[y][x] = TILE.POOL;
+                }
+            }
+
+            for (let x = 8; x <= 11; x++) {
+                dataPipeGame.grid[8][x] = TILE.PIPE;
+                dataPipeGame.grid[9][x] = TILE.PIPE;
+            }
+            for (let y = 9; y <= 14; y++) {
+                dataPipeGame.grid[y][9] = TILE.PIPE;
+            }
+
+            for (let y = 16; y <= 19; y++) {
+                for (let x = 7; x <= 12; x++) {
+                    dataPipeGame.grid[y][x] = TILE.TUB;
+                }
+            }
+
+            for (let x = 14; x <= 18; x++) {
+                for (let y = 10; y <= 14; y++) {
+                    dataPipeGame.grid[y][x] = TILE.SEWAGE;
+                }
+            }
+
+            gameState = 'dataPipe';
+        }
+
+        function updateDataPipe() {
+            if (dataPipeGame.showGuide) {
+                dataPipeGame.guideTimer--;
+                if (dataPipeGame.guideTimer <= 0) dataPipeGame.showGuide = false;
+            }
+            if (dataPipeGame.messageTimer > 0) {
+                dataPipeGame.messageTimer--;
+                if (dataPipeGame.messageTimer <= 0) dataPipeGame.message = null;
+            }
+            if (dataPipeGame.gameWon || dataPipeGame.gameLost) return;
+
+            dataPipeGame.waterUpdateTimer++;
+            if (dataPipeGame.waterUpdateTimer < 5) return;
+            dataPipeGame.waterUpdateTimer = 0;
+
+            const newWater = [];
+            for (let y = 0; y < dataPipeGame.gridHeight; y++) {
+                newWater[y] = [];
+                for (let x = 0; x < dataPipeGame.gridWidth; x++) {
+                    newWater[y][x] = dataPipeGame.water[y][x];
+                }
+            }
+
+            if (!dataPipeGame.water[1][0]) {
+                newWater[1][0] = true;
+            }
+
+            for (let y = 0; y < dataPipeGame.gridHeight; y++) {
+                for (let x = 0; x < dataPipeGame.gridWidth; x++) {
+                    if (!dataPipeGame.water[y][x]) continue;
+                    if (y + 1 < dataPipeGame.gridHeight && dataPipeGame.grid[y + 1][x] !== TILE.DIRT && !newWater[y + 1][x]) {
+                        newWater[y + 1][x] = true;
+                    } else {
+                        if (x - 1 >= 0 && dataPipeGame.grid[y][x - 1] !== TILE.DIRT && !newWater[y][x - 1]) {
+                            newWater[y][x - 1] = true;
+                        }
+                        if (x + 1 < dataPipeGame.gridWidth && dataPipeGame.grid[y][x + 1] !== TILE.DIRT && !newWater[y][x + 1]) {
+                            newWater[y][x + 1] = true;
+                        }
+                    }
+                }
+            }
+
+            dataPipeGame.waterInTub = 0;
+            for (let y = 0; y < dataPipeGame.gridHeight; y++) {
+                for (let x = 0; x < dataPipeGame.gridWidth; x++) {
+                    dataPipeGame.water[y][x] = newWater[y][x];
+                    if (!newWater[y][x]) continue;
+                    if (dataPipeGame.grid[y][x] === TILE.POOL) dataPipeGame.poolVisited = true;
+                    if (dataPipeGame.grid[y][x] === TILE.PIPE) dataPipeGame.pipeVisited = true;
+                    if (dataPipeGame.grid[y][x] === TILE.TUB) dataPipeGame.waterInTub++;
+                    if (dataPipeGame.grid[y][x] === TILE.SEWAGE) dataPipeGame.sewageTouched = true;
+                }
+            }
+
+            if (dataPipeGame.sewageTouched) {
+                dataPipeGame.gameLost = true;
+                dataPipeGame.message = '污水流进浴缸了！';
+                dataPipeGame.messageTimer = 180;
+                playSound('error');
+            } else if (dataPipeGame.poolVisited && dataPipeGame.pipeVisited && dataPipeGame.waterInTub > 50) {
+                dataPipeGame.gameWon = true;
+                playSound('success');
+            } else if ((!dataPipeGame.poolVisited || !dataPipeGame.pipeVisited) && dataPipeGame.waterInTub > 50) {
+                dataPipeGame.gameLost = true;
+                dataPipeGame.message = '水流没有经过蓄水池或管道！';
+                dataPipeGame.messageTimer = 180;
+                playSound('error');
+            }
+        }
+
+        function drawDataPipe() {
+            updateDataPipe();
+            ctx.fillStyle = '#e8f4e8';
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            const offsetX = 160;
+            const offsetY = 40;
+            const cs = dataPipeGame.cellSize;
+
+            for (let y = 0; y < dataPipeGame.gridHeight; y++) {
+                for (let x = 0; x < dataPipeGame.gridWidth; x++) {
+                    const px = offsetX + x * cs;
+                    const py = offsetY + y * cs;
+                    let color = '#c4a484';
+                    switch (dataPipeGame.grid[y][x]) {
+                        case TILE.AIR: color = '#e8f4e8'; break;
+                        case TILE.DIRT: color = '#c4a484'; break;
+                        case TILE.WATER_SOURCE: color = '#4169e1'; break;
+                        case TILE.POOL: color = '#87ceeb'; break;
+                        case TILE.PIPE: color = '#90ee90'; break;
+                        case TILE.TUB: color = '#ffcccb'; break;
+                        case TILE.SEWAGE: color = '#9370db'; break;
+                    }
+                    drawPixelRect(ctx, px, py, cs, cs, color);
+                    if (dataPipeGame.water[y][x]) {
+                        ctx.globalAlpha = 0.7;
+                        drawPixelRect(ctx, px, py, cs, cs, '#4169e1');
+                        ctx.globalAlpha = 1;
+                    }
+                    ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(px, py, cs, cs);
+                }
+            }
+
+            ctx.strokeStyle = COLORS.border;
+            ctx.lineWidth = 4;
+            ctx.strokeRect(offsetX - 2, offsetY - 2, dataPipeGame.gridWidth * cs + 4, dataPipeGame.gridHeight * cs + 4);
+
+            drawPixelRect(ctx, 30, 40, 90, 36, '#4169e1');
+            drawBorder(ctx, 30, 40, 90, 36, '#1e3a5f', 2);
+            drawPixelRect(ctx, 30, 84, 90, 36, '#87ceeb');
+            drawBorder(ctx, 30, 84, 90, 36, '#4682b4', 2);
+            drawPixelRect(ctx, 30, 128, 90, 36, '#90ee90');
+            drawBorder(ctx, 30, 128, 90, 36, '#228b22', 2);
+            drawPixelRect(ctx, 30, 172, 90, 36, '#9370db');
+            drawBorder(ctx, 30, 172, 90, 36, '#6a0dad', 2);
+            ctx.fillStyle = COLORS.text;
+            ctx.font = '12px monospace';
+            ctx.textAlign = 'left';
+            ctx.fillText('水源', 40, 63);
+            ctx.fillText('蓄水池', 40, 107);
+            ctx.fillText('管道', 40, 151);
+            ctx.fillText('污水池', 40, 195);
+
+            ctx.textAlign = 'center';
+            ctx.font = '16px monospace';
+            ctx.fillText('挖开泥土，让水先过蓄水池和管道，再流进浴缸', GAME_WIDTH / 2, 24);
+
+            drawTubCharacter(ctx, 330, 470, dataPipeGame.gameWon && !dataPipeGame.gameLost);
+
+            drawButton(ctx, 200, 540, 180, 44, '重置', {
+                bgColor: '#ddd',
+                borderColor: '#aaa',
+                fontSize: 16,
+                shadow: false
+            });
+            drawButton(ctx, 420, 540, 180, 44, dataPipeGame.gameWon ? '继续探险' : '一键重置', {
+                bgColor: dataPipeGame.gameWon ? COLORS.success : COLORS.primary,
+                borderColor: dataPipeGame.gameWon ? COLORS.successDark : COLORS.primaryDark,
+                fontSize: 16,
+                shadow: false
+            });
+            if (dataPipeGame.message) {
+                drawPixelRect(ctx, 180, 500, 440, 50, '#fffacd');
+                drawBorder(ctx, 180, 500, 440, 50, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(dataPipeGame.message, 400, 530);
+            }
+            if (dataPipeGame.gameLost) {
+                ctx.globalAlpha = 0.92;
+                drawPixelRect(ctx, 200, 210, 400, 170, '#ffffff');
+                drawBorder(ctx, 200, 210, 400, 170, COLORS.error, 6);
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '24px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('失败！', 400, 272);
+                ctx.font = '16px monospace';
+                ctx.fillText(dataPipeGame.message || '这次没接通，重来一次', 400, 314);
+                ctx.fillText('点下方按钮重置', 400, 344);
+            } else if (dataPipeGame.gameWon) {
+                ctx.globalAlpha = 0.92;
+                drawPixelRect(ctx, 200, 210, 400, 170, '#ffffff');
+                drawBorder(ctx, 200, 210, 400, 170, COLORS.success, 6);
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '24px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('通关！', 400, 272);
+                ctx.font = '16px monospace';
+                ctx.fillText('水流畅通，后端链路恢复正常', 400, 314);
+                ctx.fillText('点击继续探险进入下一关', 400, 344);
+            }
+            if (dataPipeGame.showGuide) {
+                ctx.globalAlpha = Math.min(1, dataPipeGame.guideTimer / 60);
+                drawPixelRect(ctx, 150, 180, 500, 220, 'rgba(255,255,255,0.95)');
+                drawBorder(ctx, 150, 180, 500, 220, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '20px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('欢迎来到后端修复部！', 400, 230);
+                ctx.font = '16px monospace';
+                ctx.fillText('点泥土挖路，让水走到浴缸', 400, 265);
+                ctx.fillText('水必须经过蓄水池和管道', 400, 295);
+                ctx.fillText('别让它碰到右边的污水池', 400, 325);
+                ctx.globalAlpha = 1;
+            }
+
+            particles = particles.filter(p => p.update());
+            particles.forEach(p => p.draw(ctx));
+        }
+
+        // ========== 移动开发部 ==========
+        let mobileSliderGame = {
+            scale: 0.5,
+            touchEnabled: false,
+            buttonSize: 0.5,
+            showGuide: true,
+            guideTimer: 180
+        };
+
+        function initMobileSlider() {
+            mobileSliderGame = {
+                scale: 0.5,
+                touchEnabled: false,
+                buttonSize: 0.5,
+                showGuide: true,
+                guideTimer: 180
+            };
+            gameState = 'mobileSlider';
+        }
+
+        function updateMobileSlider() {
+            if (mobileSliderGame.showGuide) {
+                mobileSliderGame.guideTimer--;
+                if (mobileSliderGame.guideTimer <= 0) mobileSliderGame.showGuide = false;
+            }
+        }
+
+        function drawMobileSlider() {
+            updateMobileSlider();
+            ctx.fillStyle = '#f5f5e8';
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            const phoneX = 80;
+            const phoneY = 80;
+            drawPixelRect(ctx, phoneX, phoneY, 300, 480, '#333');
+            drawBorder(ctx, phoneX, phoneY, 300, 480, '#222', 8);
+
+            const previewScale = 0.5 + mobileSliderGame.scale * 0.5;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(phoneX + 20, phoneY + 40, 260, 400);
+            ctx.clip();
+            const previewX = phoneX + 150 - 120 * previewScale;
+            const previewY = phoneY + 240 - 200 * previewScale;
+            ctx.save();
+            ctx.translate(previewX, previewY);
+            ctx.scale(previewScale, previewScale);
+            drawPixelGirl(ctx, 40, 50, 1.5);
+            ctx.restore();
+            if (mobileSliderGame.touchEnabled) {
+                const btnSize = 40 + mobileSliderGame.buttonSize * 40;
+                drawPixelRect(ctx, phoneX + 130 - btnSize / 2, phoneY + 380, btnSize, btnSize, COLORS.primary);
+                drawBorder(ctx, phoneX + 130 - btnSize / 2, phoneY + 380, btnSize, btnSize, COLORS.primaryDark, 4);
+            }
+            ctx.restore();
+
+            drawPixelRect(ctx, 420, 80, 350, 200, '#e0e0e0');
+            drawBorder(ctx, 420, 80, 350, 200, '#aaa', 4);
+            drawPixelGirl(ctx, 520, 120, 1.5);
+            ctx.fillStyle = COLORS.text;
+            ctx.font = '16px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('电脑端参考', 595, 260);
+
+            ctx.textAlign = 'left';
+            ctx.font = '18px monospace';
+            ctx.fillText('画面缩放', 440, 340);
+            drawPixelRect(ctx, 440, 350, 300, 30, mobileSliderGame.scale > 0.7 ? '#90ee90' : '#ddd');
+            drawBorder(ctx, 440, 350, 300, 30, '#ccc', 3);
+            const scaleKnobX = 440 + mobileSliderGame.scale * 300 - 10;
+            drawPixelRect(ctx, scaleKnobX, 345, 20, 40, '#ff69b4');
+            drawBorder(ctx, scaleKnobX, 345, 20, 40, COLORS.primaryDark, 3);
+
+            ctx.fillText('触屏开关', 440, 410);
+            drawPixelRect(ctx, 440, 420, 300, 30, mobileSliderGame.touchEnabled ? '#90ee90' : '#ddd');
+            drawBorder(ctx, 440, 420, 300, 30, '#ccc', 3);
+            const touchKnobX = mobileSliderGame.touchEnabled ? 720 : 450;
+            drawPixelRect(ctx, touchKnobX, 415, 20, 40, '#4169e1');
+            drawBorder(ctx, touchKnobX, 415, 20, 40, '#1e90ff', 3);
+
+            ctx.fillText('按钮大小', 440, 480);
+            drawPixelRect(ctx, 440, 490, 300, 30, mobileSliderGame.buttonSize > 0.7 ? '#90ee90' : '#ddd');
+            drawBorder(ctx, 440, 490, 300, 30, '#ccc', 3);
+            const buttonKnobX = 440 + mobileSliderGame.buttonSize * 300 - 10;
+            drawPixelRect(ctx, buttonKnobX, 485, 20, 40, '#32cd32');
+            drawBorder(ctx, buttonKnobX, 485, 20, 40, '#228b22', 3);
+
+            drawButton(ctx, 500, 560, 100, 40, '重置', {
+                bgColor: '#ddd',
+                borderColor: '#aaa',
+                fontSize: 16,
+                shadow: false
+            });
+            const allGood = mobileSliderGame.scale > 0.7 && mobileSliderGame.touchEnabled && mobileSliderGame.buttonSize > 0.7;
+            if (allGood) {
+                drawButton(ctx, 620, 560, 130, 40, '下一关', {
+                    bgColor: COLORS.success,
+                    borderColor: COLORS.successDark,
+                    fontSize: 16,
+                    shadow: false
+                });
+            }
+
+            if (mobileSliderGame.showGuide) {
+                ctx.globalAlpha = Math.min(1, mobileSliderGame.guideTimer / 60);
+                drawPixelRect(ctx, 150, 200, 500, 200, 'rgba(255,255,255,0.95)');
+                drawBorder(ctx, 150, 200, 500, 200, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '20px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('欢迎来到移动开发部！', 400, 250);
+                ctx.font = '16px monospace';
+                ctx.fillText('把三个条调到合适位置', 400, 280);
+                ctx.fillText('让手机端看着顺手，点着也顺手', 400, 305);
+                ctx.globalAlpha = 1;
+            }
+
+            particles = particles.filter(p => p.update());
+            particles.forEach(p => p.draw(ctx));
+        }
+
+        // ========== 运维安全部 ==========
+        let safeForestGame = {
+            playerX: 50,
+            playerY: 250,
+            crystals: [],
+            obstacles: [],
+            reachedEnd: false,
+            showGuide: true,
+            guideTimer: 180,
+            message: null,
+            messageTimer: 0
+        };
+
+        function initSafeForest() {
+            safeForestGame = {
+                playerX: 50,
+                playerY: 250,
+                crystals: [
+                    { x: 200, y: 250, collected: false, type: 'check' },
+                    { x: 400, y: 250, collected: false, type: 'backup' },
+                    { x: 600, y: 250, collected: false, type: 'firewall' }
+                ],
+                obstacles: [
+                    { x: 280, y: 200, width: 60, height: 120, fixed: false, type: 'cheat' },
+                    { x: 480, y: 200, width: 60, height: 120, fixed: false, type: 'server' },
+                    { x: 680, y: 200, width: 60, height: 120, fixed: false, type: 'virus' }
+                ],
+                reachedEnd: false,
+                showGuide: true,
+                guideTimer: 180,
+                message: null,
+                messageTimer: 0
+            };
+            gameState = 'safeForest';
+        }
+
+        function updateSafeForest() {
+            if (safeForestGame.showGuide) {
+                safeForestGame.guideTimer--;
+                if (safeForestGame.guideTimer <= 0) safeForestGame.showGuide = false;
+            }
+            if (safeForestGame.messageTimer > 0) {
+                safeForestGame.messageTimer--;
+                if (safeForestGame.messageTimer <= 0) safeForestGame.message = null;
+            }
+        }
+
+        function checkSafeForestCollisions() {
+            safeForestGame.crystals.forEach(crystal => {
+                if (!crystal.collected && Math.abs(safeForestGame.playerX - crystal.x) < 40) {
+                    crystal.collected = true;
+                    createParticles(crystal.x, crystal.y, '#ffd700', 15);
+                }
+            });
+            safeForestGame.obstacles.forEach(obs => {
+                if (!obs.fixed && safeForestGame.playerX > obs.x - 30 && safeForestGame.playerX < obs.x + obs.width + 30) {
+                    const hasCrystal =
+                        (obs.type === 'cheat' && safeForestGame.crystals[0].collected) ||
+                        (obs.type === 'server' && safeForestGame.crystals[1].collected) ||
+                        (obs.type === 'virus' && safeForestGame.crystals[2].collected);
+                    if (hasCrystal) {
+                        obs.fixed = true;
+                        createParticles(obs.x + obs.width / 2, obs.y + obs.height / 2, '#90ee90', 15);
+                    } else {
+                        safeForestGame.message = '先拿对应水晶';
+                        safeForestGame.messageTimer = 90;
+                    }
+                }
+            });
+            const allFixed = safeForestGame.obstacles.every(o => o.fixed);
+            if (safeForestGame.playerX > 720) {
+                if (allFixed) {
+                    safeForestGame.reachedEnd = true;
+                } else {
+                    safeForestGame.playerX = 700;
+                    safeForestGame.message = '还有隐患没修';
+                    safeForestGame.messageTimer = 90;
+                }
+            }
+        }
+
+        function drawSafeForest() {
+            updateSafeForest();
+            ctx.fillStyle = '#e8f5e9';
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            drawPixelRect(ctx, 0, 240, GAME_WIDTH, 40, '#f5f5dc');
+
+            safeForestGame.obstacles.forEach(obs => {
+                let color = obs.fixed ? '#90ee90' : '#ffcccc';
+                if (obs.type === 'cheat') color = obs.fixed ? '#90ee90' : '#ff6b6b';
+                if (obs.type === 'server') color = obs.fixed ? '#90ee90' : '#ffa500';
+                if (obs.type === 'virus') color = obs.fixed ? '#90ee90' : '#9370db';
+                drawPixelRect(ctx, obs.x, obs.y, obs.width, obs.height, color);
+                drawBorder(ctx, obs.x, obs.y, obs.width, obs.height, obs.fixed ? '#228b22' : '#8b0000', 3);
+                ctx.fillStyle = '#ffffff';
+                ctx.font = '12px monospace';
+                ctx.textAlign = 'center';
+                const label = obs.type === 'cheat' ? '作弊' : obs.type === 'server' ? '服务器' : '病毒';
+                ctx.fillText(obs.fixed ? '已修复' : label, obs.x + obs.width / 2, obs.y + obs.height / 2);
+            });
+
+            safeForestGame.crystals.forEach(crystal => {
+                if (!crystal.collected) {
+                    const color = crystal.type === 'check' ? '#ff6347' : crystal.type === 'backup' ? '#ffd700' : '#32cd32';
+                    const pulse = Math.sin(Date.now() / 200) * 2;
+                    drawPixelRect(ctx, crystal.x - 15 - pulse, crystal.y - 15 - pulse, 30 + pulse * 2, 30 + pulse * 2, color);
+                    drawBorder(ctx, crystal.x - 15 - pulse, crystal.y - 15 - pulse, 30 + pulse * 2, 30 + pulse * 2, '#ffffff', 3);
+                }
+            });
+
+            drawPixelGirl(ctx, safeForestGame.playerX - 20, safeForestGame.playerY - 50, 1);
+            drawTubCharacter(ctx, 720, 200, true);
+
+            drawButton(ctx, 350, 520, 100, 40, '重置', {
+                bgColor: '#ddd',
+                borderColor: '#aaa',
+                fontSize: 16,
+                shadow: false
+            });
+
+            ctx.fillStyle = COLORS.text;
+            ctx.font = '14px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('电脑用左右键，手机点左右两边', 400, 580);
+
+            const allFixed = safeForestGame.obstacles.every(o => o.fixed);
+            if (allFixed && safeForestGame.reachedEnd) {
+                drawButton(ctx, 600, 520, 150, 40, '下一关', {
+                    bgColor: COLORS.success,
+                    borderColor: COLORS.successDark,
+                    fontSize: 16,
+                    shadow: false
+                });
+            }
+
+            if (safeForestGame.message) {
+                drawPixelRect(ctx, 200, 400, 400, 50, '#fffacd');
+                drawBorder(ctx, 200, 400, 400, 50, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.fillText(safeForestGame.message, 400, 430);
+            }
+
+            if (safeForestGame.showGuide) {
+                ctx.globalAlpha = Math.min(1, safeForestGame.guideTimer / 60);
+                drawPixelRect(ctx, 150, 180, 500, 220, 'rgba(255,255,255,0.95)');
+                drawBorder(ctx, 150, 180, 500, 220, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '20px monospace';
+                ctx.fillText('欢迎来到运维安全部！', 400, 230);
+                ctx.font = '16px monospace';
+                ctx.fillText('先拿水晶，再修路上的问题', 400, 265);
+                ctx.fillText('全修好再走到浴缸边', 400, 295);
+                ctx.globalAlpha = 1;
+            }
+
+            particles = particles.filter(p => p.update());
+            particles.forEach(p => p.draw(ctx));
+        }
+
+        // ========== 人工智能部 ==========
+        let aiChessGame = {
+            board: [],
+            currentPlayer: 1,
+            aiEnabled: false,
+            gameWon: false,
+            turnCount: 0,
+            showGuide: true,
+            guideTimer: 180,
+            message: null,
+            messageTimer: 0,
+            aiThinking: false
+        };
+
+        const BOARD_SIZE = 10;
+
+        function initAIChess() {
+            const board = [];
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                board[i] = [];
+                for (let j = 0; j < BOARD_SIZE; j++) board[i][j] = 0;
+            }
+            aiChessGame = {
+                board,
+                currentPlayer: 1,
+                aiEnabled: false,
+                gameWon: false,
+                turnCount: 0,
+                showGuide: true,
+                guideTimer: 180,
+                message: null,
+                messageTimer: 0,
+                aiThinking: false
+            };
+            gameState = 'aiChess';
+        }
+
+        function checkWin(board, row, col, player) {
+            const directions = [
+                [[0, 1], [0, -1]],
+                [[1, 0], [-1, 0]],
+                [[1, 1], [-1, -1]],
+                [[1, -1], [-1, 1]]
+            ];
+            for (const dir of directions) {
+                let count = 1;
+                for (const [dr, dc] of dir) {
+                    let r = row + dr;
+                    let c = col + dc;
+                    while (r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE && board[r][c] === player) {
+                        count++;
+                        r += dr;
+                        c += dc;
+                    }
+                }
+                if (count >= 5) return true;
+            }
+            return false;
+        }
+
+        function aiMove() {
+            const board = aiChessGame.board;
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    if (board[i][j] === 0) {
+                        board[i][j] = 2;
+                        if (checkWin(board, i, j, 2)) {
+                            board[i][j] = 0;
+                            return { row: i, col: j };
+                        }
+                        board[i][j] = 0;
+                    }
+                }
+            }
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    if (board[i][j] === 0) {
+                        board[i][j] = 1;
+                        if (checkWin(board, i, j, 1)) {
+                            board[i][j] = 0;
+                            return { row: i, col: j };
+                        }
+                        board[i][j] = 0;
+                    }
+                }
+            }
+            const available = [];
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    if (board[i][j] === 0) available.push({ row: i, col: j });
+                }
+            }
+            const centerBias = available.sort((a, b) => {
+                const ca = Math.abs(a.row - 5) + Math.abs(a.col - 5);
+                const cb = Math.abs(b.row - 5) + Math.abs(b.col - 5);
+                return ca - cb;
+            });
+            return centerBias[0];
+        }
+
+        function updateAIChess() {
+            if (aiChessGame.showGuide) {
+                aiChessGame.guideTimer--;
+                if (aiChessGame.guideTimer <= 0) aiChessGame.showGuide = false;
+            }
+            if (aiChessGame.messageTimer > 0) {
+                aiChessGame.messageTimer--;
+                if (aiChessGame.messageTimer <= 0) aiChessGame.message = null;
+            }
+            if (aiChessGame.aiEnabled && aiChessGame.currentPlayer === 2 && !aiChessGame.gameWon && aiChessGame.aiThinking) {
+                if (Math.random() < 0.03) {
+                    const move = aiMove();
+                    aiChessGame.board[move.row][move.col] = 2;
+                    aiChessGame.turnCount++;
+                    aiChessGame.currentPlayer = 1;
+                    aiChessGame.aiThinking = false;
+                    createParticles(300 + move.col * 35, 100 + move.row * 35, '#ffffff', 10);
+                }
+            }
+        }
+
+        function drawAIChess() {
+            updateAIChess();
+            ctx.fillStyle = '#fff9e6';
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            const boardX = 250;
+            const boardY = 80;
+            const cellSize = 35;
+            drawPixelRect(ctx, boardX - 5, boardY - 5, BOARD_SIZE * cellSize + 10, BOARD_SIZE * cellSize + 10, '#8b6914');
+            drawPixelRect(ctx, boardX, boardY, BOARD_SIZE * cellSize, BOARD_SIZE * cellSize, '#deb887');
+            ctx.strokeStyle = '#8b4513';
+            ctx.lineWidth = 2;
+            for (let i = 0; i <= BOARD_SIZE; i++) {
+                ctx.beginPath();
+                ctx.moveTo(boardX, boardY + i * cellSize);
+                ctx.lineTo(boardX + BOARD_SIZE * cellSize, boardY + i * cellSize);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(boardX + i * cellSize, boardY);
+                ctx.lineTo(boardX + i * cellSize, boardY + BOARD_SIZE * cellSize);
+                ctx.stroke();
+            }
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    if (aiChessGame.board[i][j] !== 0) {
+                        const color = aiChessGame.board[i][j] === 1 ? '#000000' : '#ffffff';
+                        const x = boardX + j * cellSize + cellSize / 2 - 12;
+                        const y = boardY + i * cellSize + cellSize / 2 - 12;
+                        drawPixelRect(ctx, x, y, 24, 24, color);
+                        drawBorder(ctx, x, y, 24, 24, aiChessGame.board[i][j] === 1 ? '#333' : '#ccc', 2);
+                    }
+                }
+            }
+
+            drawPixelGirl(ctx, 50, 150, 1.2);
+            ctx.fillStyle = COLORS.text;
+            ctx.font = '16px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('你（黑棋）', 90, 280);
+
+            drawPixelRect(ctx, 650, 150, 40, 60, '#90ee90');
+            drawPixelRect(ctx, 655, 130, 30, 30, '#a0e0a0');
+            drawPixelRect(ctx, 660, 140, 8, 8, '#ff0000');
+            drawPixelRect(ctx, 675, 140, 8, 8, '#ff0000');
+            ctx.fillText('AI（白棋）', 670, 280);
+
+            ctx.font = '20px monospace';
+            ctx.fillText(aiChessGame.aiThinking ? 'AI思考中...' : (aiChessGame.currentPlayer === 1 ? '轮到你下棋' : 'AI回合'), 425, 50);
+            ctx.fillText('已下：' + aiChessGame.turnCount + ' 回合', 425, 480);
+
+            drawButton(ctx, 300, 500, 150, 50, aiChessGame.aiEnabled ? 'AI已启动' : '启动AI', {
+                bgColor: aiChessGame.aiEnabled ? '#ddd' : COLORS.success,
+                borderColor: aiChessGame.aiEnabled ? '#aaa' : COLORS.successDark,
+                fontSize: 16,
+                shadow: false
+            });
+            drawButton(ctx, 480, 500, 100, 50, '重置', {
+                bgColor: '#ddd',
+                borderColor: '#aaa',
+                fontSize: 16,
+                shadow: false
+            });
+            if (aiChessGame.turnCount >= 5) {
+                drawButton(ctx, 600, 500, 150, 50, '完成挑战', {
+                    bgColor: COLORS.success,
+                    borderColor: COLORS.successDark,
+                    fontSize: 16,
+                    shadow: false
+                });
+            }
+
+            if (aiChessGame.message) {
+                drawPixelRect(ctx, 250, 450, 350, 40, '#fffacd');
+                drawBorder(ctx, 250, 450, 350, 40, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '16px monospace';
+                ctx.fillText(aiChessGame.message, 425, 475);
+            }
+
+            if (aiChessGame.showGuide) {
+                ctx.globalAlpha = Math.min(1, aiChessGame.guideTimer / 60);
+                drawPixelRect(ctx, 150, 200, 550, 240, 'rgba(255,255,255,0.95)');
+                drawBorder(ctx, 150, 200, 550, 240, COLORS.border, 4);
+                ctx.fillStyle = COLORS.text;
+                ctx.font = '20px monospace';
+                ctx.fillText('欢迎来到人工智能部！', 425, 250);
+                ctx.font = '16px monospace';
+                ctx.fillText('先点启动AI，再和它下棋', 425, 280);
+                ctx.fillText('满 5 回合就算过关', 425, 305);
+                ctx.globalAlpha = 1;
+            }
+
+            particles = particles.filter(p => p.update());
+            particles.forEach(p => p.draw(ctx));
+        }
+
+        function initCompleteScreen() {
+            gameState = 'complete';
+        }
+
+        function startLevel(level) {
+            particles = [];
+            switch (level) {
+                case 0: initPlanGame(); break;
+                case 1: initDesignGame(); break;
+                case 2: initFrontPuzzle(); break;
+                case 3: initDataPipe(); break;
+                case 4: initMobileSlider(); break;
+                case 5: initSafeForest(); break;
+                case 6: initAIChess(); break;
+                default: initCompleteScreen(); break;
+            }
+        }
+        
+        // ========== 完成界面 ==========
+        function drawCompleteScreen() {
+            ctx.fillStyle = COLORS.bg.light;
+            ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+            
+            drawPanel(ctx, 50, 30, 700, 540, {
+                bgColor: '#fffacd',
+                borderColor: COLORS.border,
+                title: '恭喜完成！',
+                titleBgColor: COLORS.success,
+                shadow: true
+            });
+            
+            drawPixelGirl(ctx, 360, 120, 2.5, { form: designGame.currentForm });
+            
+            ctx.fillStyle = COLORS.text;
+            ctx.font = 'bold 24px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('你太棒了！', 400, 380);
+            
+            ctx.font = '18px monospace';
+            ctx.fillText('欢迎加入红岩创世团队！', 400, 415);
+            
+            const depts = [
+                { name: '产品策划', color: '#ffb6c1' },
+                { name: '视觉设计', color: '#dda0dd' },
+                { name: '前端优化', color: '#87ceeb' },
+                { name: '后端开发', color: '#90ee90' },
+                { name: '移动开发', color: '#f0e68c' },
+                { name: '运维安全', color: '#b0c4de' },
+                { name: '人工智能', color: '#d8bfd8' }
+            ];
+
+            ctx.font = '14px monospace';
+            depts.forEach((dept, i) => {
+                const x = 85 + (i % 4) * 160;
+                const y = i < 4 ? 445 : 500;
+                drawPixelRect(ctx, x, y, 130, 36, dept.color);
+                drawBorder(ctx, x, y, 130, 36, COLORS.border, 3);
+                ctx.fillStyle = COLORS.text;
+                ctx.textAlign = 'center';
+                ctx.fillText(dept.name, x + 65, y + 22);
+            });
+            
+            drawButton(ctx, 300, 548, 200, 40, '重新开始', {
+                bgColor: COLORS.primary,
+                borderColor: COLORS.primaryDark,
+                fontSize: 16
+            });
+            
+            particles = particles.filter(p => p.update());
+            particles.forEach(p => p.draw(ctx));
+        }
+        
+        // ========== 主游戏循环 ==========
+        function gameLoop() {
+            ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+            
+            switch (gameState) {
+                case 'title':
+                    drawTitle();
+                    break;
+                case 'transition':
+                    drawTransition();
+                    break;
+                case 'plan':
+                    drawPlanGame();
+                    break;
+                case 'design':
+                    drawDesignGame();
+                    break;
+                case 'front':
+                    drawFrontPuzzle();
+                    break;
+                case 'dataPipe':
+                    drawDataPipe();
+                    break;
+                case 'mobileSlider':
+                    drawMobileSlider();
+                    break;
+                case 'safeForest':
+                    drawSafeForest();
+                    break;
+                case 'aiChess':
+                    drawAIChess();
+                    break;
+                case 'complete':
+                    drawCompleteScreen();
+                    break;
+            }
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // ========== 事件处理 ==========
+        function getCanvasPos(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            return {
+                x: (clientX - rect.left) / scale,
+                y: (clientY - rect.top) / scale
+            };
+        }
+        
+        let isDragging = false;
+        let draggingSlider = null;
+
+        document.addEventListener('keydown', (e) => {
+            if (gameState === 'safeForest') {
+                if (e.key === 'ArrowLeft') {
+                    safeForestGame.playerX = Math.max(50, safeForestGame.playerX - 30);
+                    checkSafeForestCollisions();
+                } else if (e.key === 'ArrowRight') {
+                    safeForestGame.playerX = Math.min(750, safeForestGame.playerX + 30);
+                    checkSafeForestCollisions();
+                }
+            }
+        });
+
+        function handlePointerDown(pos) {
+            isDragging = true;
+            if (gameState === 'title') {
+                if (pos.x >= 300 && pos.x <= 500 && pos.y >= 480 && pos.y <= 540) {
+                    playSound('click');
+                    createParticles(400, 510, COLORS.primary, 20);
+                    initTransition(0);
+                }
+            } else if (gameState === 'transition') {
+                if (pos.x >= 300 && pos.x <= 500 && pos.y >= 480 && pos.y <= 540) {
+                    playSound('success');
+                    createParticles(400, 510, COLORS.success, 30);
+                    startLevel(transitionScreen.level);
+                }
+            } else if (gameState === 'plan') {
+                if (planGame.step === 0 && planGame.dialogIndex < planDialogs.length) {
+                    if (pos.x >= 600 && pos.x <= 750 && pos.y >= 220 && pos.y <= 265) {
+                        playSound('click');
+                        planGame.dialogIndex++;
+                        if (planGame.dialogIndex >= planDialogs.length) {
+                            planGame.step = 1;
+                        }
+                    }
+                } else if (planGame.step === 1) {
+                    for (let i = 0; i < planOptions.length; i++) {
+                        const y = 180 + i * 60;
+                        if (pos.x >= 100 && pos.x <= 700 && pos.y >= y && pos.y <= y + 55) {
+                            planGame.selectedOption = i;
+                            playSound('click');
+                            createParticles(400, y + 27, COLORS.primary, 10);
+                        }
+                    }
+                    
+                    if (pos.x >= 300 && pos.x <= 500 && pos.y >= 480 && pos.y <= 530) {
+                        if (planGame.selectedOption >= 0) {
+                            playSound('success');
+                            playerPreferences.plan++;
+                            playerPreferences.likesTalking++;
+                            createParticles(400, 505, COLORS.success, 30);
+                            setTimeout(() => initTransition(1), 500);
+                        } else {
+                            planGame.message = '请先选择一个选项！';
+                            planGame.messageTimer = 120;
+                        }
+                    }
+                }
+            } else if (gameState === 'design') {
+                designGame.showGuide = false;
+                const tabs = ['形象', '发饰', '预览'];
+                tabs.forEach((tab, i) => {
+                    const x = 430 + i * 105;
+                    if (pos.x >= x && pos.x <= x + 100 && pos.y >= 90 && pos.y <= 130) {
+                        designGame.selectedTab = i;
+                        playSound('click');
+                        createParticles(x + 50, 110, COLORS.primary, 10);
+                    }
+                });
+                
+                if (designGame.selectedTab === 0) {
+                    for (let i = 1; i <= 5; i++) {
+                        const x = 430 + ((i - 1) % 3) * 110;
+                        const y = 180 + Math.floor((i - 1) / 3) * 130;
+                        if (pos.x >= x && pos.x <= x + 100 && pos.y >= y && pos.y <= y + 115) {
+                            designGame.currentForm = i;
+                            playSound('click');
+                            createParticles(x + 50, y + 57, COLORS.accent, 15);
+                        }
+                    }
+                } else if (designGame.selectedTab === 1) {
+                    ACCESSORY_TYPES.forEach((type, i) => {
+                        const x = 440 + i * 95;
+                        if (pos.x >= x && pos.x <= x + 80 && pos.y >= 180 && pos.y <= 230) {
+                            designGame.accessory = type;
+                            playSound('click');
+                            createParticles(x + 40, 205, type === 'star' ? '#ffd54a' : '#ff7aa8', 10);
+                        }
+                    });
+
+                    for (let i = 1; i <= 5; i++) {
+                        const x = 440 + ((i - 1) % 3) * 95;
+                        const y = 310 + Math.floor((i - 1) / 3) * 60;
+                        if (pos.x >= x && pos.x <= x + 80 && pos.y >= y && pos.y <= y + 45) {
+                            designGame.currentForm = i;
+                            playSound('click');
+                            createParticles(x + 40, y + 22, COLORS.accent, 10);
+                        }
+                    }
+                } else if (designGame.selectedTab === 2) {
+                    PREVIEW_MODES.forEach((mode, i) => {
+                        const x = 440 + i * 95;
+                        if (pos.x >= x && pos.x <= x + 80 && pos.y >= 180 && pos.y <= 230) {
+                            designGame.previewMode = mode;
+                            playSound('click');
+                            createParticles(x + 40, 205, COLORS.success, 10);
+                        }
+                    });
+                }
+                
+                if (pos.x >= 440 && pos.x <= 570 && pos.y >= 450 && pos.y <= 495) {
+                    playSound('click');
+                    initDesignGame();
+                }
+                
+                if (pos.x >= 590 && pos.x <= 750 && pos.y >= 450 && pos.y <= 495) {
+                    playSound('success');
+                    playerPreferences.design++;
+                    playerPreferences.likesDesign++;
+                    createParticles(670, 472, COLORS.success, 30);
+                    setTimeout(() => initTransition(2), 500);
+                }
+            } else if (gameState === 'front') {
+                frontPuzzle.showGuide = false;
+                frontPuzzle.pieces.forEach((piece, i) => {
+                    if (!piece.placed && frontPuzzle.dragging === null) {
+                        if (pos.x >= piece.x && pos.x <= piece.x + 180 && pos.y >= piece.y && pos.y <= piece.y + 70) {
+                            frontPuzzle.dragging = i;
+                            frontPuzzle.dragOffset = { x: pos.x, y: pos.y };
+                        }
+                    }
+                });
+                if (pos.x >= 50 && pos.x <= 200 && pos.y >= 555 && pos.y <= 595) {
+                    initFrontPuzzle();
+                }
+                if (frontPuzzle.slots.every(s => s.filled !== null) && pos.x >= 600 && pos.x <= 750 && pos.y >= 555 && pos.y <= 595) {
+                    initTransition(3);
+                }
+            } else if (gameState === 'dataPipe') {
+                dataPipeGame.showGuide = false;
+                const offsetX = 160;
+                const offsetY = 40;
+                const cs = dataPipeGame.cellSize;
+                if (pos.x >= 200 && pos.x <= 380 && pos.y >= 540 && pos.y <= 584) {
+                    initDataPipe();
+                }
+                if (pos.x >= 420 && pos.x <= 600 && pos.y >= 540 && pos.y <= 584) {
+                    if (dataPipeGame.gameWon) {
+                        initTransition(4);
+                    } else {
+                        initDataPipe();
+                    }
+                }
+                if (!dataPipeGame.gameWon && !dataPipeGame.gameLost) {
+                    const tileX = Math.floor((pos.x - offsetX) / cs);
+                    const tileY = Math.floor((pos.y - offsetY) / cs);
+                    if (
+                        tileX >= 0 && tileX < dataPipeGame.gridWidth &&
+                        tileY >= 0 && tileY < dataPipeGame.gridHeight &&
+                        dataPipeGame.grid[tileY][tileX] === TILE.DIRT
+                    ) {
+                        dataPipeGame.grid[tileY][tileX] = TILE.AIR;
+                        createParticles(offsetX + tileX * cs + cs / 2, offsetY + tileY * cs + cs / 2, '#8b6914', 5);
+                    }
+                }
+            } else if (gameState === 'mobileSlider') {
+                mobileSliderGame.showGuide = false;
+                if (pos.x >= 440 && pos.x <= 740 && pos.y >= 345 && pos.y <= 385) {
+                    mobileSliderGame.scale = Math.max(0, Math.min(1, (pos.x - 440) / 300));
+                    draggingSlider = 'scale';
+                }
+                if (pos.x >= 440 && pos.x <= 740 && pos.y >= 415 && pos.y <= 455) {
+                    mobileSliderGame.touchEnabled = !mobileSliderGame.touchEnabled;
+                }
+                if (pos.x >= 440 && pos.x <= 740 && pos.y >= 485 && pos.y <= 525) {
+                    mobileSliderGame.buttonSize = Math.max(0, Math.min(1, (pos.x - 440) / 300));
+                    draggingSlider = 'button';
+                }
+                if (pos.x >= 500 && pos.x <= 600 && pos.y >= 560 && pos.y <= 600) {
+                    initMobileSlider();
+                }
+                if (mobileSliderGame.scale > 0.7 && mobileSliderGame.touchEnabled && mobileSliderGame.buttonSize > 0.7 &&
+                    pos.x >= 620 && pos.x <= 750 && pos.y >= 560 && pos.y <= 600) {
+                    initTransition(5);
+                }
+            } else if (gameState === 'safeForest') {
+                safeForestGame.showGuide = false;
+                if (pos.x < 400) {
+                    safeForestGame.playerX = Math.max(50, safeForestGame.playerX - 30);
+                } else {
+                    safeForestGame.playerX = Math.min(750, safeForestGame.playerX + 30);
+                }
+                checkSafeForestCollisions();
+                if (pos.x >= 350 && pos.x <= 450 && pos.y >= 520 && pos.y <= 560) {
+                    initSafeForest();
+                }
+                if (safeForestGame.obstacles.every(o => o.fixed) && safeForestGame.reachedEnd &&
+                    pos.x >= 600 && pos.x <= 750 && pos.y >= 520 && pos.y <= 560) {
+                    initTransition(6);
+                }
+            } else if (gameState === 'aiChess') {
+                aiChessGame.showGuide = false;
+                const boardX = 250;
+                const boardY = 80;
+                const cellSize = 35;
+                if (pos.x >= boardX && pos.x <= boardX + BOARD_SIZE * cellSize && pos.y >= boardY && pos.y <= boardY + BOARD_SIZE * cellSize) {
+                    if (!aiChessGame.aiEnabled) {
+                        aiChessGame.message = '先点启动AI';
+                        aiChessGame.messageTimer = 90;
+                    } else if (aiChessGame.currentPlayer === 1 && !aiChessGame.gameWon) {
+                        const col = Math.floor((pos.x - boardX) / cellSize);
+                        const row = Math.floor((pos.y - boardY) / cellSize);
+                        if (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE && aiChessGame.board[row][col] === 0) {
+                            aiChessGame.board[row][col] = 1;
+                            aiChessGame.turnCount++;
+                            aiChessGame.currentPlayer = 2;
+                            aiChessGame.aiThinking = true;
+                            createParticles(boardX + col * cellSize + cellSize / 2, boardY + row * cellSize + cellSize / 2, '#000000', 10);
+                        }
+                    }
+                }
+                if (pos.x >= 300 && pos.x <= 450 && pos.y >= 500 && pos.y <= 550 && !aiChessGame.aiEnabled) {
+                    aiChessGame.aiEnabled = true;
+                    aiChessGame.message = 'AI已启动';
+                    aiChessGame.messageTimer = 60;
+                }
+                if (pos.x >= 480 && pos.x <= 580 && pos.y >= 500 && pos.y <= 550) {
+                    initAIChess();
+                }
+                if (aiChessGame.turnCount >= 5 && pos.x >= 600 && pos.x <= 750 && pos.y >= 500 && pos.y <= 550) {
+                    initCompleteScreen();
+                }
+            } else if (gameState === 'complete') {
+                if (pos.x >= 300 && pos.x <= 500 && pos.y >= 548 && pos.y <= 588) {
+                    playSound('click');
+                    initTitle();
+                }
+            }
+        }
+
+        function handlePointerMove(pos) {
+            if (!isDragging) return;
+            if (gameState === 'front' && frontPuzzle.dragging !== null) {
+                frontPuzzle.dragOffset = { x: pos.x, y: pos.y };
+            }
+            if (gameState === 'dataPipe' && !dataPipeGame.gameWon && !dataPipeGame.gameLost) {
+                const offsetX = 160;
+                const offsetY = 40;
+                const cs = dataPipeGame.cellSize;
+                const tileX = Math.floor((pos.x - offsetX) / cs);
+                const tileY = Math.floor((pos.y - offsetY) / cs);
+                if (
+                    tileX >= 0 && tileX < dataPipeGame.gridWidth &&
+                    tileY >= 0 && tileY < dataPipeGame.gridHeight &&
+                    dataPipeGame.grid[tileY][tileX] === TILE.DIRT
+                ) {
+                    dataPipeGame.grid[tileY][tileX] = TILE.AIR;
+                }
+            }
+            if (gameState === 'mobileSlider' && draggingSlider) {
+                if (draggingSlider === 'scale') {
+                    mobileSliderGame.scale = Math.max(0, Math.min(1, (pos.x - 440) / 300));
+                } else if (draggingSlider === 'button') {
+                    mobileSliderGame.buttonSize = Math.max(0, Math.min(1, (pos.x - 440) / 300));
+                }
+            }
+        }
+
+        function handlePointerUp() {
+            isDragging = false;
+            if (gameState === 'front' && frontPuzzle.dragging !== null) {
+                const pos = frontPuzzle.dragOffset;
+                for (let i = 0; i < frontPuzzle.slots.length; i++) {
+                    const slotX = 100 + i * 150;
+                    const slotY = 100;
+                    if (pos.x >= slotX && pos.x <= slotX + 130 && pos.y >= slotY && pos.y <= slotY + 80) {
+                        const piece = frontPuzzle.pieces[frontPuzzle.dragging];
+                        if (frontPuzzle.slots[i].filled === null) {
+                            frontPuzzle.slots[i].filled = piece.id;
+                            piece.placed = true;
+                            createParticles(slotX + 65, slotY + 40, '#90ee90', 10);
+                        }
+                        break;
+                    }
+                }
+                frontPuzzle.dragging = null;
+            }
+            draggingSlider = null;
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            handlePointerDown(getCanvasPos(e.clientX, e.clientY));
+        });
+        canvas.addEventListener('mousemove', (e) => {
+            handlePointerMove(getCanvasPos(e.clientX, e.clientY));
+        });
+        canvas.addEventListener('mouseup', () => {
+            handlePointerUp();
+        });
+        canvas.addEventListener('mouseleave', () => {
+            handlePointerUp();
+        });
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const t = e.touches[0];
+            handlePointerDown(getCanvasPos(t.clientX, t.clientY));
+        }, { passive: false });
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const t = e.touches[0];
+            handlePointerMove(getCanvasPos(t.clientX, t.clientY));
+        }, { passive: false });
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            handlePointerUp();
+        }, { passive: false });
+        
+        setTimeout(() => {
+            console.log('Game ready!');
+            gameLoop();
+        }, 500);
+    </script>
+</body>
+</html>
